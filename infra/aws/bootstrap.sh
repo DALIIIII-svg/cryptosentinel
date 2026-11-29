@@ -3,7 +3,7 @@
 # what already exists is kept. Run from your laptop (WSL) after `aws configure`.
 #   EMAIL=you@example.com bash infra/aws/bootstrap.sh
 # Creates: S3 bucket, SNS topic (+ e-mail), Glue database, IAM roles, SSH key,
-#          security group (SSH + dashboard from YOUR IP only), one EC2 t3.medium (Ubuntu 24.04).
+#          security group (SSH + dashboard from YOUR IP only), one EC2 instance (Ubuntu 24.04, biggest Free-plan type).
 # DynamoDB tables and Kafka topics are created later on the instance with `make init`.
 set -uo pipefail
 cd "$(dirname "$0")/../.."
@@ -80,15 +80,27 @@ done
 echo "== EC2 instance"
 IID=$(instance_id)
 if [ -z "$IID" ] || [ "$IID" = "None" ]; then
+  # Free plan accounts may only launch "free tier eligible" types: pick the biggest one allowed.
+  if [ -z "${INSTANCE_TYPE:-}" ]; then
+    ELIGIBLE=" $(aws ec2 describe-instance-types --filters Name=free-tier-eligible,Values=true \
+               --query 'InstanceTypes[].InstanceType' --output text | tr '\t' ' ') "
+    for t in m7i-flex.large c7i-flex.large t3.medium t3.small; do
+      case "$ELIGIBLE" in *" $t "*) INSTANCE_TYPE=$t; break ;; esac
+    done
+    INSTANCE_TYPE=${INSTANCE_TYPE:-t3.medium}
+    ok "instance type $INSTANCE_TYPE (allowed on this account:$ELIGIBLE)"
+  fi
   AMI=$(aws ssm get-parameter --name /aws/service/canonical/ubuntu/server/24.04/stable/current/amd64/hvm/ebs-gp3/ami-id \
         --query Parameter.Value --output text)
-  IID=$(aws ec2 run-instances --image-id "$AMI" --instance-type "${INSTANCE_TYPE:-t3.medium}" \
+  IID=$(aws ec2 run-instances --image-id "$AMI" --instance-type "$INSTANCE_TYPE" \
         --key-name "$KEY_NAME" --security-group-ids "$SG" --iam-instance-profile "Name=$EC2_ROLE" \
         --metadata-options HttpTokens=required,HttpPutResponseHopLimit=2 \
         --block-device-mappings 'DeviceName=/dev/sda1,Ebs={VolumeSize=20,VolumeType=gp3,DeleteOnTermination=true}' \
         --user-data file://infra/aws/user-data.sh \
         --tag-specifications "ResourceType=instance,Tags=[{Key=Name,Value=$NAME},{Key=project,Value=cryptosentinel}]" \
-        --query 'Instances[0].InstanceId' --output text) && ok "instance $IID launched (setup takes ~3 min)"
+        --query 'Instances[0].InstanceId' --output text)
+  [ -n "$IID" ] && [ "$IID" != "None" ] || { echo "  [FAIL] the instance was not created (error above)"; exit 1; }
+  ok "instance $IID launched (setup takes ~3 min)"
 else
   ok "instance $IID exists"
   aws ec2 start-instances --instance-ids "$IID" >/dev/null
