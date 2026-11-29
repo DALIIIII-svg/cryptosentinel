@@ -1,6 +1,8 @@
 """Plan B: models trained on EC2 (`make train`), served by SageMaker serverless endpoints.
 
   python -m ml.sagemaker_deploy deploy    package models/ -> S3 -> 2 serverless endpoints, then a parity test
+      --only vol|anomaly        redeploy just one of them
+      --instance ml.t2.medium   real-time endpoint instead of serverless (billed per HOUR: stop_session deletes it)
   python -m ml.sagemaker_deploy test      compare endpoint answers with the local models on real rows
   python -m ml.sagemaker_deploy delete    remove the endpoints, their configs and models
 
@@ -104,7 +106,7 @@ def wait_in_service(sm, name: str) -> None:
         time.sleep(20)
 
 
-def deploy() -> int:
+def deploy(only: str | None = None, instance: str | None = None) -> int:
     s = get_settings()
     region = s.aws_region
     session = boto3.Session(region_name=region)
@@ -115,9 +117,15 @@ def deploy() -> int:
     archives = package(MODELS_DIR)
     specs = {
         "vol": (s.sm_vol_endpoint, image(region, XGB_TAG), {}),
+        # The scikit-learn container "pip installs" our script at start-up. Serverless runs it as a
+        # non-root user who cannot write to the container's Python: install into /tmp instead, and
+        # import the script straight from the model folder.
         "anomaly": (s.sm_anomaly_endpoint, image(region, SKLEARN_TAG),
-                    {"SAGEMAKER_PROGRAM": "inference.py", "SAGEMAKER_SUBMIT_DIRECTORY": "/opt/ml/model/code"}),
+                    {"SAGEMAKER_PROGRAM": "inference.py", "SAGEMAKER_SUBMIT_DIRECTORY": "/opt/ml/model/code",
+                     "PIP_TARGET": "/tmp/pip-target", "PYTHONPATH": "/opt/ml/model/code"}),
     }
+    if only:
+        specs = {only: specs[only]}
     for kind, (name, img, env) in specs.items():
         key = f"sagemaker/{stamp}/{kind}/model.tar.gz"
         s3.put_object(Bucket=s.s3_bucket, Key=key, Body=archives[kind])
@@ -125,11 +133,14 @@ def deploy() -> int:
         delete(sm, name)          # redeploy = replace
         sm.create_model(ModelName=name, ExecutionRoleArn=role, PrimaryContainer={
             "Image": img, "ModelDataUrl": f"s3://{s.s3_bucket}/{key}", "Environment": env})
-        sm.create_endpoint_config(EndpointConfigName=name, ProductionVariants=[{
-            "VariantName": "main", "ModelName": name,
-            "ServerlessConfig": {"MemorySizeInMB": MEMORY_MB, "MaxConcurrency": MAX_CONCURRENCY}}])
+        variant = {"VariantName": "main", "ModelName": name}
+        if instance:
+            variant.update(InstanceType=instance, InitialInstanceCount=1)
+        else:
+            variant["ServerlessConfig"] = {"MemorySizeInMB": MEMORY_MB, "MaxConcurrency": MAX_CONCURRENCY}
+        sm.create_endpoint_config(EndpointConfigName=name, ProductionVariants=[variant])
         sm.create_endpoint(EndpointName=name, EndpointConfigName=name)
-        log.info("creating serverless endpoint %s (%s)", name, img.split("/")[-1])
+        log.info("creating %s endpoint %s (%s)", instance or "serverless", name, img.split("/")[-1])
     for name, _, _ in specs.values():
         wait_in_service(sm, name)
     return test()
@@ -167,8 +178,12 @@ def delete_all() -> int:
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("action", choices=["deploy", "test", "delete"])
-    action = ap.parse_args().action
-    return {"deploy": deploy, "test": test, "delete": delete_all}[action]()
+    ap.add_argument("--only", choices=["vol", "anomaly"])
+    ap.add_argument("--instance", help="e.g. ml.t2.medium for a real-time (hourly billed) endpoint")
+    args = ap.parse_args()
+    if args.action == "deploy":
+        return deploy(args.only, args.instance)
+    return {"test": test, "delete": delete_all}[args.action]()
 
 
 if __name__ == "__main__":

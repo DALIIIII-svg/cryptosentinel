@@ -145,8 +145,8 @@ catalog:  ## Register the S3 Parquet tables in the Glue Data Catalog (Athena)
 athena:  ## Run the report SQL queries with Athena (one query: make athena Q=2)
 	$(PY) -m infra.aws.athena $(if $(Q),-q $(Q),)
 
-sm-deploy:  ## Package models/ and deploy 2 SageMaker serverless endpoints + parity test
-	$(PY) -m ml.sagemaker_deploy deploy
+sm-deploy:  ## Deploy the SageMaker endpoints + parity test (ONLY=anomaly, INSTANCE=ml.t2.medium)
+	$(PY) -m ml.sagemaker_deploy deploy $(if $(ONLY),--only $(ONLY),) $(if $(INSTANCE),--instance $(INSTANCE),)
 
 sm-test:  ## Compare the SageMaker endpoints with the local models
 	$(PY) -m ml.sagemaker_deploy test
