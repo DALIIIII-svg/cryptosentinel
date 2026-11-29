@@ -1,4 +1,4 @@
-"""Day-1 Check C: can this Learner Lab train with a SageMaker built-in algorithm
+"""Day-1 Check C: can this AWS account train with a SageMaker built-in algorithm
 and serve it from a SERVERLESS endpoint?
 
 What it does (about 10 minutes, a few cents):
@@ -8,7 +8,8 @@ What it does (about 10 minutes, a few cents):
   4. sends one prediction
   5. DELETES everything it created (endpoint, config, model, bucket), even on failure
 
-Run on your laptop (WSL) after copying the Learner Lab credentials:
+Run on your laptop (WSL) once the AWS CLI works (`aws sts get-caller-identity`).
+Personal account: create the role first with `bash infra/aws/day1/create_sagemaker_role.sh`.
     .venv/bin/python infra/aws/day1/check_sagemaker.py
     .venv/bin/python infra/aws/day1/check_sagemaker.py --realtime   # if serverless is refused
 """
@@ -54,12 +55,14 @@ def wait_training(sm, name: str) -> str:
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--region", default="us-east-1")
+    ap.add_argument("--role", default="CryptoSentinelSageMakerRole",
+                    help="IAM role SageMaker uses (Learner Lab: LabRole)")
     ap.add_argument("--realtime", action="store_true", help="use an ml.t2.medium endpoint instead of serverless")
     args = ap.parse_args()
 
     session = boto3.Session(region_name=args.region)
     account = session.client("sts").get_caller_identity()["Account"]
-    role_arn = f"arn:aws:iam::{account}:role/LabRole"
+    role_arn = f"arn:aws:iam::{account}:role/{args.role}"
     s3 = session.client("s3")
     sm = session.client("sagemaker")
     smr = session.client("sagemaker-runtime")

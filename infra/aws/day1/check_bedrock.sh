@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Day-1 Check B: is Amazon Bedrock usable in this Learner Lab?
-# Run on your laptop (WSL) AFTER copying the Learner Lab credentials into ~/.aws/credentials.
+# Day-1 Check B: is Amazon Bedrock usable in this AWS account?
+# Run on your laptop (WSL) AFTER copying the AWS account credentials into ~/.aws/credentials.
 #   bash infra/aws/day1/check_bedrock.sh
 set -u
 REGION="${AWS_REGION:-us-east-1}"
@@ -27,5 +27,6 @@ try_model () {
   return 1
 }
 
-try_model "us.amazon.nova-lite-v1:0" || try_model "amazon.nova-lite-v1:0" \
+# In-region model first: cross-region profiles ("us.") are not allowed on the AWS Free plan.
+try_model "amazon.nova-lite-v1:0" || try_model "us.amazon.nova-lite-v1:0" \
   || echo "=> Bedrock not usable: set LLM_PROVIDER=groq in .env.aws"
