@@ -59,6 +59,8 @@ def main() -> int:
     ap.add_argument("--region", default=os.environ.get("AWS_REGION") or boto3.Session().region_name or "eu-north-1")
     ap.add_argument("--role", default="CryptoSentinelSageMakerRole",
                     help="IAM role SageMaker uses (Learner Lab: LabRole)")
+    ap.add_argument("--train-instance", default="ml.m5.large", help="training instance type (see quotas.sh)")
+    ap.add_argument("--endpoint-instance", default="ml.t2.medium", help="instance type with --realtime")
     ap.add_argument("--realtime", action="store_true", help="use an ml.t2.medium endpoint instead of serverless")
     args = ap.parse_args()
 
@@ -86,7 +88,7 @@ def main() -> int:
         created["bucket"] = True
         s3.put_object(Bucket=bucket, Key="day1/train/train.csv", Body=toy_csv().encode())
 
-        print("2. Training job (built-in XGBoost, ml.m5.large) - about 4 minutes")
+        print(f"2. Training job (built-in XGBoost, {args.train_instance}) - about 4 minutes")
         sm.create_training_job(
             TrainingJobName=job,
             RoleArn=role_arn,
@@ -102,14 +104,14 @@ def main() -> int:
                 }},
             }],
             OutputDataConfig={"S3OutputPath": f"s3://{bucket}/day1/output/"},
-            ResourceConfig={"InstanceType": "ml.m5.large", "InstanceCount": 1, "VolumeSizeInGB": 5},
+            ResourceConfig={"InstanceType": args.train_instance, "InstanceCount": 1, "VolumeSizeInGB": 5},
             StoppingCondition={"MaxRuntimeInSeconds": 900},
             Tags=TAGS,
         )
         artifact = wait_training(sm, job)
         print("  [PASS] training works")
 
-        print("3. Model + endpoint", "(real-time ml.t2.medium)" if args.realtime else "(serverless)")
+        print("3. Model + endpoint", f"(real-time {args.endpoint_instance})" if args.realtime else "(serverless)")
         sm.create_model(
             ModelName=model,
             ExecutionRoleArn=role_arn,
@@ -119,7 +121,7 @@ def main() -> int:
         created["model"] = True
         variant = {"VariantName": "main", "ModelName": model}
         if args.realtime:
-            variant.update(InstanceType="ml.t2.medium", InitialInstanceCount=1)
+            variant.update(InstanceType=args.endpoint_instance, InitialInstanceCount=1)
         else:
             variant["ServerlessConfig"] = {"MemorySizeInMB": 2048, "MaxConcurrency": 1}
         sm.create_endpoint_config(EndpointConfigName=config, ProductionVariants=[variant], Tags=TAGS)
