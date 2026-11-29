@@ -92,6 +92,9 @@ FROM  ?= 00:00
 TO    ?= 04:00
 SPEED ?= 10
 replay:  ## Replay history into Kafka, e.g. make replay DAY=2024-08-05 FROM=00:00 TO=04:00 SPEED=10
+	@# live candles (today) and replayed ones (2024) cannot share the same streams: the newer ones win
+	@if docker ps --format '{{.Names}}' 2>/dev/null | grep -q cs-price-producer; then \
+	  echo "The live collectors are running: stop them first with  make collect-stop  then  make demo-stop && make demo-start"; exit 1; fi
 	$(PY) -m replay.replay --start "$(DAY) $(FROM)" --end "$(DAY) $(TO)" --speed $(SPEED)
 
 # ---- Phase 4: features --------------------------------------------------------
