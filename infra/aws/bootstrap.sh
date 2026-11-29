@@ -83,7 +83,7 @@ if [ -z "$IID" ] || [ "$IID" = "None" ]; then
   # Free plan accounts may only launch "free tier eligible" types: pick the biggest one allowed.
   if [ -z "${INSTANCE_TYPE:-}" ]; then
     ELIGIBLE=" $(aws ec2 describe-instance-types --filters Name=free-tier-eligible,Values=true \
-               --query 'InstanceTypes[].InstanceType' --output text | tr '\t' ' ') "
+               --query 'InstanceTypes[].InstanceType' --output text | tr '\t\n' '  ') "
     for t in m7i-flex.large c7i-flex.large t3.medium t3.small; do
       case "$ELIGIBLE" in *" $t "*) INSTANCE_TYPE=$t; break ;; esac
     done
