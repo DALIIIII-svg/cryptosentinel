@@ -1,7 +1,12 @@
 # CryptoSentinel — common commands. Run them from the repo root, inside WSL/Linux/macOS.
 #   make help
 
+# On EC2 (CS_ENV_FILE=.env.aws) only Kafka runs in Docker; S3/DynamoDB/SNS are the real AWS services.
+ifeq ($(CS_ENV_FILE),.env.aws)
+COMPOSE := docker compose -f infra/aws/docker-compose.yml
+else
 COMPOSE := docker compose -f infra/local/docker-compose.yml
+endif
 VENV    := .venv
 PY      := $(VENV)/bin/python
 PIP     := $(VENV)/bin/pip
