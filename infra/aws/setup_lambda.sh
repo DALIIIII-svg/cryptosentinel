@@ -50,18 +50,18 @@ LAYER=$(aws ssm get-parameters-by-path --path /aws/service/aws-sdk-pandas --recu
   | sort -V | tail -1 | cut -f2)
 [ -n "$LAYER" ] && ok "$LAYER" || { echo "  [FAIL] layer not found"; exit 1; }
 
-echo "== Function $FN (Python 3.12, 1 GB, 5 min max)"
+echo "== Function $FN (Python 3.12, 512 MB = the limit of new accounts, 5 min max)"
 python3 -m zipfile -c /tmp/cs-lambda.zip infra/aws/lambda/live_raw_to_parquet.py
 ROLE_ARN="arn:aws:iam::$ACCOUNT:role/$ROLE"
 if aws lambda get-function --function-name "$FN" >/dev/null 2>&1; then
   aws lambda update-function-code --function-name "$FN" --zip-file fileb:///tmp/cs-lambda.zip >/dev/null
   aws lambda wait function-updated --function-name "$FN"
-  aws lambda update-function-configuration --function-name "$FN" --layers "$LAYER" \
+  aws lambda update-function-configuration --function-name "$FN" --layers "$LAYER" --memory-size 512 \
     --environment "Variables={BUCKET=$BUCKET}" >/dev/null && ok "function updated"
 else
   aws lambda create-function --function-name "$FN" --runtime python3.12 --architectures x86_64 \
     --handler live_raw_to_parquet.handler --role "$ROLE_ARN" --zip-file fileb:///tmp/cs-lambda.zip \
-    --timeout 300 --memory-size 1024 --layers "$LAYER" --environment "Variables={BUCKET=$BUCKET}" \
+    --timeout 300 --memory-size 512 --layers "$LAYER" --environment "Variables={BUCKET=$BUCKET}" \
     >/dev/null && ok "function created"
 fi
 aws lambda wait function-active-v2 --function-name "$FN" 2>/dev/null || aws lambda wait function-active --function-name "$FN"
