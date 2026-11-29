@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# NOTE: this account is denied Glue jobs ("Account ... is denied access"); use infra/aws/setup_lambda.sh instead.
 # Step 6 (laptop, once): Glue role + upload the job script + create/update the Glue job.
 #   bash infra/aws/setup_glue.sh
 # Then run the job with:  bash infra/aws/setup_glue.sh run      (about 2-4 min, a few cents)
