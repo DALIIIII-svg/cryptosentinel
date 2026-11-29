@@ -87,7 +87,10 @@ def main() -> None:
             feats = [f for f in feats if all(f.get(c) is not None for c in FEATURE_COLUMNS)]
             if feats:
                 result = scorer.score(feats).to_dict("records")
-                scored += len(feats)
+                before, scored = scored, scored + len(feats)
+                if scored // 100 > before // 100:   # a heartbeat every ~100 rows (10 min live)
+                    log.info("scored %d rows with %s (latest minute %s, endpoint fallbacks %d)",
+                             scored, type(scorer).__name__, feats[-1]["open_time"], getattr(scorer, "fallbacks", 0))
                 moved_by_minute = coins_moved(feats)
                 # every score goes to the forecasts table (dashboard: forecast vs realised volatility)
                 with forecasts.batch_writer(overwrite_by_pkeys=["symbol", "open_time"]) as bw:
