@@ -16,7 +16,7 @@ numpy>=1.26,<3
 # Phase 5: models
 # Pinned to the SageMaker serving containers (sagemaker-scikit-learn:1.9-0, sagemaker-xgboost:3.2-0),
 # so a model trained here loads unchanged in the endpoint.
-scikit-learn>=1.9,<1.10
+scikit-learn==1.9.0    # exactly the container's version (no unpickling warning)
 xgboost-cpu==3.2.0    # CPU-only build: no 200 MB GPU library
 scipy>=1.13,<2
 joblib>=1.4,<2

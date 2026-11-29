@@ -35,7 +35,7 @@ log = get_logger("sagemaker_deploy")
 IMAGE_ACCOUNT = {"eu-north-1": "662702820516", "us-east-1": "683313688378", "us-west-2": "246618743249"}
 XGB_TAG = "sagemaker-xgboost:3.2-0"
 SKLEARN_TAG = "sagemaker-scikit-learn:1.9-0-cpu-py3"
-MEMORY_MB = 2048
+MEMORY_MB = {"vol": 2048, "anomaly": 3072}
 MAX_CONCURRENCY = 2
 
 
@@ -122,7 +122,9 @@ def deploy(only: str | None = None, instance: str | None = None) -> int:
         # import the script straight from the model folder.
         "anomaly": (s.sm_anomaly_endpoint, image(region, SKLEARN_TAG),
                     {"SAGEMAKER_PROGRAM": "inference.py", "SAGEMAKER_SUBMIT_DIRECTORY": "/opt/ml/model/code",
-                     "PIP_TARGET": "/tmp/pip-target", "PYTHONPATH": "/opt/ml/model/code"}),
+                     "PIP_TARGET": "/tmp/pip-target", "PYTHONPATH": "/opt/ml/model/code",
+                     # one worker: a second worker loading the model on its first request crashed (502)
+                     "SAGEMAKER_MODEL_SERVER_WORKERS": "1"}),
     }
     if only:
         specs = {only: specs[only]}
@@ -137,7 +139,7 @@ def deploy(only: str | None = None, instance: str | None = None) -> int:
         if instance:
             variant.update(InstanceType=instance, InitialInstanceCount=1)
         else:
-            variant["ServerlessConfig"] = {"MemorySizeInMB": MEMORY_MB, "MaxConcurrency": MAX_CONCURRENCY}
+            variant["ServerlessConfig"] = {"MemorySizeInMB": MEMORY_MB[kind], "MaxConcurrency": MAX_CONCURRENCY}
         sm.create_endpoint_config(EndpointConfigName=name, ProductionVariants=[variant])
         sm.create_endpoint(EndpointName=name, EndpointConfigName=name)
         log.info("creating %s endpoint %s (%s)", instance or "serverless", name, img.split("/")[-1])
