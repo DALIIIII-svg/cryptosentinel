@@ -180,3 +180,20 @@ def test_parse_predictions_formats():
     assert parse_predictions("[1.5, 2.5]", 2).tolist() == [1.5, 2.5]
     with pytest.raises(ValueError):
         parse_predictions("1.0", 2)
+
+
+def test_sagemaker_scorer_falls_back_to_local_models(tiny_models, monkeypatch):
+    import ml.scorer as scorer_mod
+    from ml.scorer import LocalScorer, SageMakerScorer
+    monkeypatch.setattr(scorer_mod.time, "sleep", lambda s: None)
+
+    class Broken:
+        def invoke_endpoint(self, **kw):
+            raise RuntimeError("<html>502 Bad Gateway</html>")
+
+    path, f = tiny_models
+    rows = f.tail(4)
+    remote = SageMakerScorer(path, runtime=Broken())
+    out = remote.score(rows)
+    assert remote.fallbacks == 2
+    assert np.allclose(out["vol_forecast_pct"], LocalScorer(path).score(rows)["vol_forecast_pct"])

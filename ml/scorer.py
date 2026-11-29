@@ -14,6 +14,7 @@ one row per input with:
 from __future__ import annotations
 
 import json
+import time
 from pathlib import Path
 
 import joblib
@@ -22,9 +23,12 @@ import pandas as pd
 import xgboost as xgb
 
 from common.config import get_settings
+from common.log import get_logger
 from ml.anomaly import ANOMALY_FEATURES, anomaly_frame, combined_score, rule_score
 from ml.data import MODELS_DIR, symbol_codes
 from processing.features import FEATURE_COLUMNS
+
+log = get_logger("scorer")
 
 
 def _missing(d: Path, files: tuple[str, ...]) -> None:
@@ -119,16 +123,50 @@ class SageMakerScorer(LocalScorer):
         self.runtime = runtime
         self.vol_endpoint, self.anomaly_endpoint = s.sm_vol_endpoint, s.sm_anomaly_endpoint
 
-    def _invoke(self, endpoint: str, x: np.ndarray) -> np.ndarray:
-        resp = self.runtime.invoke_endpoint(EndpointName=endpoint, ContentType="text/csv",
-                                            Accept="text/csv", Body=to_csv_payload(x))
-        return parse_predictions(resp["Body"].read(), len(x))
+        self.models_dir = d
+        self._local: LocalScorer | None = None
+        self.fallbacks = 0
+
+    def _invoke(self, endpoint: str, x: np.ndarray, retries: int = 3) -> np.ndarray:
+        """Call an endpoint; a serverless cold start or a throttled request is retried."""
+        for attempt in range(1, retries + 1):
+            try:
+                resp = self.runtime.invoke_endpoint(EndpointName=endpoint, ContentType="text/csv",
+                                                    Accept="text/csv", Body=to_csv_payload(x))
+                return parse_predictions(resp["Body"].read(), len(x))
+            except Exception as exc:  # noqa: BLE001 - any failure: retry, then report
+                first_line = str(exc).strip().splitlines()[0][:300] if str(exc).strip() else type(exc).__name__
+                if attempt == retries:
+                    raise RuntimeError(f"{endpoint}: {first_line}") from exc
+                log.warning("%s attempt %d/%d failed (%s), retrying", endpoint, attempt, retries, first_line)
+                time.sleep(2 * attempt)
+        raise AssertionError("unreachable")
+
+    def _local_scorer(self) -> LocalScorer | None:
+        if self._local is None:
+            try:
+                self._local = LocalScorer(self.models_dir)
+            except FileNotFoundError:
+                return None
+        return self._local
+
+    def _call(self, endpoint: str, x: np.ndarray, local_method: str) -> np.ndarray:
+        """Endpoint first; if it keeps failing, the same model from models/ so alerts never stop."""
+        try:
+            return self._invoke(endpoint, x)
+        except RuntimeError as exc:
+            local = self._local_scorer()
+            if local is None:
+                raise
+            self.fallbacks += 1
+            log.warning("endpoint failed, using the local model for this batch: %s", exc)
+            return getattr(local, local_method)(x)
 
     def forest_scores(self, x: np.ndarray) -> np.ndarray:
-        return self._invoke(self.anomaly_endpoint, x)
+        return self._call(self.anomaly_endpoint, x, "forest_scores")
 
     def vol_log_rv(self, x: np.ndarray) -> np.ndarray:
-        return self._invoke(self.vol_endpoint, x)
+        return self._call(self.vol_endpoint, x, "vol_log_rv")
 
 
 def get_scorer():
