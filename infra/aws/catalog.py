@@ -22,8 +22,8 @@ TABLES = {
     "klines": ("processed/klines/", ["symbol", "month"]),            # 12 months of history (+ live via make parquet)
     "news": ("processed/news/", ["month"]),
     "features": ("processed/features/", ["month"]),                  # the 19 features + training target
-    "live_klines": ("processed/live_klines/", ["symbol", "month"]),  # written by the Glue job
-    "live_news": ("processed/live_news/", ["month"]),                # written by the Glue job
+    "live_klines": ("processed/live_klines/", ["symbol", "month"]),  # written by the Lambda (or Glue) job
+    "live_news": ("processed/live_news/", ["month"]),                # written by the Lambda (or Glue) job
 }
 
 

@@ -42,7 +42,7 @@ FROM news
 GROUP BY month
 ORDER BY month;
 
--- name: 6. Live data processed by the Glue job
+-- name: 6. Live data processed by the Lambda function
 SELECT symbol, count(*) AS candles,
        from_unixtime(min(open_time) / 1000) AS first_minute,
        from_unixtime(max(open_time) / 1000) AS last_minute
