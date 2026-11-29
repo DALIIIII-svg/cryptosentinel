@@ -28,7 +28,7 @@ log = get_logger("price_producer")
 
 PLANNED_RECONNECT_S = 23 * 3600
 REST_LIMIT = 1000  # Binance max rows per klines request
-STARTUP_BACKFILL_MIN = 120
+STARTUP_BACKFILL_MIN = 1500  # 25 h: the 1-day features (rv_1d, 24 h z-scores) are ready from the first live minute
 
 
 class PriceProducer:
