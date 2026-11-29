@@ -57,7 +57,9 @@ reset:  ## DANGER: stop the stack and delete all local data
 
 # ---- Phase 2: data collection ------------------------------------------------
 collect: up init  ## Build and start the 4 collectors in Docker (they keep running)
-	$(COMPOSE) --profile collect up -d --build price-producer news-producer s3-sink hot-writer
+	@# the 4 collectors share one image: build it once (parallel builds of the same tag collide)
+	$(COMPOSE) --profile collect build price-producer
+	$(COMPOSE) --profile collect up -d --no-build price-producer news-producer s3-sink hot-writer
 	@echo "Collectors started. Check them with: make collect-logs   and   make report"
 
 collect-stop:  ## Stop the 4 collectors (Kafka and storage keep running)
