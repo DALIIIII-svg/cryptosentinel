@@ -131,3 +131,52 @@ def test_load_events_reads_times_in_milliseconds(tmp_path, monkeypatch):
                  ).to_csv(tmp_path / "eval" / "shock_events.csv", index=False)
     ev = load_events(["2024-12"])
     assert ev["event_id"].tolist() == ["E1"] and ev["end_ms"].iloc[0] == 1733437740000
+
+
+class _FakeRuntime:
+    """Stands in for sagemaker-runtime: runs the packaged model.tar.gz archives the way the
+    SageMaker containers do (pickled XGBoost booster; scikit-learn container + our inference.py)."""
+
+    def __init__(self, archives: dict[str, bytes], tmp_path):
+        import importlib.util
+        import io as _io
+        import pickle
+        import tarfile
+        self.vol = pickle.loads(tarfile.open(fileobj=_io.BytesIO(archives["vol"])).extractfile("xgboost-model").read())
+        d = tmp_path / "anomaly_model"
+        tarfile.open(fileobj=_io.BytesIO(archives["anomaly"])).extractall(d, filter="data")
+        spec = importlib.util.spec_from_file_location("inference", d / "code" / "inference.py")
+        self.inf = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(self.inf)
+        self.forest = self.inf.model_fn(str(d))
+
+    def invoke_endpoint(self, EndpointName, ContentType, Accept, Body):
+        import io as _io
+        if EndpointName == "cs-vol-xgb":
+            x = np.genfromtxt(_io.StringIO(Body), delimiter=",", ndmin=2)
+            out = ",".join(repr(float(v)) for v in self.vol.predict(xgb.DMatrix(x)))
+        else:
+            out, _ = self.inf.output_fn(self.inf.predict_fn(self.inf.input_fn(Body, ContentType), self.forest), Accept)
+        return {"Body": _io.BytesIO(out.encode())}
+
+
+def test_sagemaker_scorer_matches_local(tiny_models, tmp_path):
+    from ml.sagemaker_deploy import package
+    from ml.scorer import LocalScorer, SageMakerScorer
+    path, f = tiny_models
+    rows = f.tail(8).copy()
+    rows.iloc[-1, rows.columns.get_loc("ret_5m")] = 0.2
+    remote = SageMakerScorer(path, runtime=_FakeRuntime(package(path), tmp_path))
+    a, b = LocalScorer(path).score(rows), remote.score(rows)
+    assert np.allclose(a["iforest_score"], b["iforest_score"], atol=1e-6)
+    assert np.allclose(a["vol_forecast_pct"], b["vol_forecast_pct"], rtol=1e-5)
+    assert (a["is_anomaly"] == b["is_anomaly"]).all()
+
+
+def test_parse_predictions_formats():
+    from ml.scorer import parse_predictions
+    assert parse_predictions(b"1.5,2.5", 2).tolist() == [1.5, 2.5]
+    assert parse_predictions("1.5\n2.5\n", 2).tolist() == [1.5, 2.5]
+    assert parse_predictions("[1.5, 2.5]", 2).tolist() == [1.5, 2.5]
+    with pytest.raises(ValueError):
+        parse_predictions("1.0", 2)

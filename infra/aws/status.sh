@@ -14,8 +14,12 @@ while read -r id state type name; do
 done
 [ "$(aws ec2 describe-instances --filters Name=instance-state-name,Values=running,pending --query 'length(Reservations[])' --output text)" != "0" ] && BILL=1
 echo "== SageMaker"
-EPS=$(aws sagemaker list-endpoints --query 'Endpoints[].[EndpointName,EndpointStatus]' --output text)
-[ -z "$EPS" ] && ok "no endpoints" || { echo "$EPS" | while read -r n s; do cost "endpoint $n $s"; done; BILL=1; }
+EPS=$(aws sagemaker list-endpoints --query 'Endpoints[].EndpointName' --output text)
+[ -z "$EPS" ] && ok "no endpoints"
+for ep in $EPS; do
+  if is_serverless "$ep"; then ok "endpoint $ep serverless (billed per request only)"
+  else cost "endpoint $ep (billed per hour)"; BILL=1; fi
+done
 JOBS=$(aws sagemaker list-training-jobs --status-equals InProgress --query 'TrainingJobSummaries[].TrainingJobName' --output text)
 [ -z "$JOBS" ] && ok "no training job running" || { cost "training jobs running: $JOBS (they stop by themselves)"; BILL=1; }
 NB=$(aws sagemaker list-notebook-instances --status-equals InService --query 'NotebookInstances[].NotebookInstanceName' --output text)

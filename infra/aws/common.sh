@@ -27,3 +27,10 @@ instance_id() {  # newest non-terminated instance with our Name tag
 }
 
 my_ip() { curl -s https://checkip.amazonaws.com | tr -d '\n'; }
+
+is_serverless() {  # endpoint name -> exit 0 if its config is serverless (no cost while idle)
+  local cfg
+  cfg=$(aws sagemaker describe-endpoint --endpoint-name "$1" --query EndpointConfigName --output text 2>/dev/null) || return 1
+  [ "$(aws sagemaker describe-endpoint-config --endpoint-config-name "$cfg" \
+        --query 'ProductionVariants[0].ServerlessConfig.MemorySizeInMB' --output text 2>/dev/null)" != "None" ]
+}

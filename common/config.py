@@ -91,7 +91,10 @@ class Settings(BaseSettings):
     ollama_base_url: str = "http://localhost:11434"
 
     # Models / notifications
-    scorer: str = "local"
+    scorer: str = "local"             # local = models/ files | sagemaker = the endpoints below
+    sm_vol_endpoint: str = "cs-vol-xgb"
+    sm_anomaly_endpoint: str = "cs-anomaly-iforest"
+    sm_role_name: str = "CryptoSentinelSageMakerRole"
     notifier: str = "console"
     sns_topic_arn: str | None = None
 

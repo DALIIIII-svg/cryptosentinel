@@ -12,7 +12,7 @@ PY      := $(VENV)/bin/python
 PIP     := $(VENV)/bin/pip
 
 .DEFAULT_GOAL := help
-.PHONY: help venv env up down ps logs init smoke test check reset collect collect-stop collect-logs report history parquet shocks replay newstime features features-live parquet-news train train-vol train-anomaly score-live agent eval-agent eval-agent-score dashboard demo-start demo-stop demo-status llm-check
+.PHONY: help venv env up down ps logs init smoke test check reset collect collect-stop collect-logs report history parquet shocks replay newstime features features-live parquet-news train train-vol train-anomaly score-live agent eval-agent eval-agent-score dashboard demo-start demo-stop demo-status llm-check catalog athena sm-deploy sm-test sm-delete
 
 help:  ## List the commands
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN{FS=":.*?## "}{printf "  make %-8s %s\n", $$1, $$2}'
@@ -137,3 +137,19 @@ demo-stop:  ## Stop the demo services
 
 demo-status:  ## Are the demo services running? (last log line of each)
 	bash scripts/demo.sh status
+
+# ---- AWS: Glue catalog / Athena / SageMaker (run on the EC2 instance) ---------------------
+catalog:  ## Register the S3 Parquet tables in the Glue Data Catalog (Athena)
+	$(PY) -m infra.aws.catalog
+
+athena:  ## Run the report SQL queries with Athena (one query: make athena Q=2)
+	$(PY) -m infra.aws.athena $(if $(Q),-q $(Q),)
+
+sm-deploy:  ## Package models/ and deploy 2 SageMaker serverless endpoints + parity test
+	$(PY) -m ml.sagemaker_deploy deploy
+
+sm-test:  ## Compare the SageMaker endpoints with the local models
+	$(PY) -m ml.sagemaker_deploy test
+
+sm-delete:  ## Delete the SageMaker endpoints
+	$(PY) -m ml.sagemaker_deploy delete

@@ -1,7 +1,7 @@
 """One interface for both models, so the rest of the system never knows where they run.
 
   LocalScorer      loads the files written by `make train-vol` / `make train-anomaly` (models/)
-  SageMakerScorer  calls the SageMaker endpoints (Phase 7; same inputs and outputs)
+  SageMakerScorer  same thresholds, but both models are called on SageMaker endpoints (SCORER=sagemaker)
 
 score(features) takes feature rows (dicts or a DataFrame from processing.features) and returns
 one row per input with:
@@ -27,17 +27,26 @@ from ml.data import MODELS_DIR, symbol_codes
 from processing.features import FEATURE_COLUMNS
 
 
+def _missing(d: Path, files: tuple[str, ...]) -> None:
+    missing = [p for p in files if not (d / p).exists()]
+    if missing:
+        raise FileNotFoundError(f"missing {missing} in {d}: run `make train` first")
+
+
 class LocalScorer:
+    """Both models run inside this process (files in models/)."""
+
     def __init__(self, models_dir: Path | str = MODELS_DIR):
         d = Path(models_dir)
-        missing = [p for p in ("anomaly_iforest.joblib", "anomaly_meta.json", "vol_xgb.json", "vol_meta.json")
-                   if not (d / p).exists()]
-        if missing:
-            raise FileNotFoundError(f"missing {missing} in {d}: run `make train` first")
+        _missing(d, ("anomaly_iforest.joblib", "anomaly_meta.json", "vol_xgb.json", "vol_meta.json"))
+        self._load_meta(d)
         self.forest = joblib.load(d / "anomaly_iforest.joblib")
-        self.anomaly_meta = json.loads((d / "anomaly_meta.json").read_text())
         self.vol = xgb.Booster()
         self.vol.load_model(d / "vol_xgb.json")
+
+    def _load_meta(self, d: Path) -> None:
+        """Thresholds and feature order: needed whichever way the models are served."""
+        self.anomaly_meta = json.loads((d / "anomaly_meta.json").read_text())
         self.vol_meta = json.loads((d / "vol_meta.json").read_text())
         thr = self.anomaly_meta["thresholds"]
         self.detector = self.anomaly_meta.get("live_detector", "combined")
@@ -49,29 +58,77 @@ class LocalScorer:
             self.threshold = float(thr["combined"])
         self.scale = self.anomaly_meta.get("scale", {})
 
+    # The two model calls; SageMakerScorer replaces only these.
+    def forest_scores(self, x: np.ndarray) -> np.ndarray:
+        """Higher = more unusual (the negated Isolation Forest score)."""
+        return -self.forest.score_samples(x)
+
+    def vol_log_rv(self, x: np.ndarray) -> np.ndarray:
+        return self.vol.predict(xgb.DMatrix(x, feature_names=self.vol_meta["features"]))
+
     def score(self, rows) -> pd.DataFrame:
         f = rows if isinstance(rows, pd.DataFrame) else pd.DataFrame(list(rows))
         f = f.reset_index(drop=True)
         a = anomaly_frame(f)
         rule = rule_score(a)
-        forest = -self.forest.score_samples(a[ANOMALY_FEATURES].to_numpy(np.float32))
+        forest = np.asarray(self.forest_scores(a[ANOMALY_FEATURES].to_numpy(np.float32)), dtype=float)
         if self.detector == "rule_first":
             comb = np.maximum(rule / self.thr_rule, forest / self.thr_forest)
         else:
             comb = combined_score(rule, forest, self.scale)
         x = np.column_stack([f[FEATURE_COLUMNS].to_numpy(np.float32), symbol_codes(f["symbol"]).astype(np.float32)])
-        log_rv = self.vol.predict(xgb.DMatrix(x, feature_names=self.vol_meta["features"]))
+        log_rv = np.asarray(self.vol_log_rv(x), dtype=float)
         return pd.DataFrame({
             "symbol": f["symbol"], "open_time": f["open_time"],
             "anomaly_score": comb, "anomaly_threshold": self.threshold, "is_anomaly": comb > self.threshold,
             "z_5m": a["r5n"].to_numpy(float), "iforest_score": forest,
-            "vol_forecast_pct": np.exp(log_rv.astype(float)) * 100,
+            "vol_forecast_pct": np.exp(log_rv) * 100,
         })
 
 
-class SageMakerScorer:
-    def __init__(self) -> None:
-        raise NotImplementedError("SageMaker endpoints are deployed in Phase 7; use SCORER=local for now")
+def to_csv_payload(x: np.ndarray) -> str:
+    """Rows of numbers -> CSV body for the SageMaker containers (NaN written as 'nan')."""
+    return "\n".join(",".join("nan" if not np.isfinite(v) else repr(float(v)) for v in row) for row in x)
+
+
+def parse_predictions(body: bytes | str, n: int) -> np.ndarray:
+    """Endpoint answer (CSV on one line or one per row, or a JSON list) -> n floats."""
+    text = body.decode() if isinstance(body, bytes) else body
+    text = text.strip()
+    if text.startswith("["):
+        vals = np.asarray(json.loads(text), dtype=float).ravel()
+    else:
+        vals = np.asarray([float(t) for t in text.replace("\n", ",").split(",") if t.strip()], dtype=float)
+    if len(vals) != n:
+        raise ValueError(f"endpoint returned {len(vals)} values for {n} rows")
+    return vals
+
+
+class SageMakerScorer(LocalScorer):
+    """Same thresholds and outputs as LocalScorer; the two models run in SageMaker endpoints.
+    The z-rule is plain arithmetic and stays here (no reason to pay a network call for it)."""
+
+    def __init__(self, models_dir: Path | str = MODELS_DIR, runtime=None):
+        d = Path(models_dir)
+        _missing(d, ("anomaly_meta.json", "vol_meta.json"))
+        self._load_meta(d)
+        s = get_settings()
+        if runtime is None:
+            import boto3
+            runtime = boto3.client("sagemaker-runtime", region_name=s.aws_region)
+        self.runtime = runtime
+        self.vol_endpoint, self.anomaly_endpoint = s.sm_vol_endpoint, s.sm_anomaly_endpoint
+
+    def _invoke(self, endpoint: str, x: np.ndarray) -> np.ndarray:
+        resp = self.runtime.invoke_endpoint(EndpointName=endpoint, ContentType="text/csv",
+                                            Accept="text/csv", Body=to_csv_payload(x))
+        return parse_predictions(resp["Body"].read(), len(x))
+
+    def forest_scores(self, x: np.ndarray) -> np.ndarray:
+        return self._invoke(self.anomaly_endpoint, x)
+
+    def vol_log_rv(self, x: np.ndarray) -> np.ndarray:
+        return self._invoke(self.vol_endpoint, x)
 
 
 def get_scorer():
