@@ -3,7 +3,7 @@
 # Run on your laptop (WSL) AFTER copying the AWS account credentials into ~/.aws/credentials.
 #   bash infra/aws/day1/check_bedrock.sh
 set -u
-REGION="${AWS_REGION:-us-east-1}"
+REGION="${AWS_REGION:-$(aws configure get region || echo eu-north-1)}"
 
 echo "== Identity =="
 aws sts get-caller-identity --output text || { echo "[FAIL] AWS CLI not configured"; exit 1; }

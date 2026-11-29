@@ -16,6 +16,7 @@ Personal account: create the role first with `bash infra/aws/day1/create_sagemak
 from __future__ import annotations
 
 import argparse
+import os
 import random
 import sys
 import time
@@ -27,6 +28,7 @@ from botocore.exceptions import ClientError
 XGBOOST_IMAGE = {
     "us-east-1": "683313688378.dkr.ecr.us-east-1.amazonaws.com/sagemaker-xgboost:1.7-1",
     "us-west-2": "246618743249.dkr.ecr.us-west-2.amazonaws.com/sagemaker-xgboost:1.7-1",
+    "eu-north-1": "662702820516.dkr.ecr.eu-north-1.amazonaws.com/sagemaker-xgboost:1.7-1",
 }
 TAGS = [{"Key": "project", "Value": "cryptosentinel"}, {"Key": "purpose", "Value": "day1-check"}]
 
@@ -54,7 +56,7 @@ def wait_training(sm, name: str) -> str:
 
 def main() -> int:
     ap = argparse.ArgumentParser()
-    ap.add_argument("--region", default="us-east-1")
+    ap.add_argument("--region", default=os.environ.get("AWS_REGION") or boto3.Session().region_name or "eu-north-1")
     ap.add_argument("--role", default="CryptoSentinelSageMakerRole",
                     help="IAM role SageMaker uses (Learner Lab: LabRole)")
     ap.add_argument("--realtime", action="store_true", help="use an ml.t2.medium endpoint instead of serverless")
