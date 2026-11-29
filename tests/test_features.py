@@ -151,3 +151,19 @@ def test_shift_scan_recovers_a_210_minute_offset():
             times.append(real + 210 * MINUTE_MS)  # dataset clock 3.5 h late
     scan = shift_scan(pd.DataFrame({"title": titles, "published_at": times}), btc, shifts=range(-300, 31, 30))
     assert scan.idxmax() == -210 or scan.idxmax() == -180 or scan.idxmax() == -240
+
+
+def test_feature_state_survives_a_long_gap():
+    """A replay of old history followed by live candles must not try to fill the years between."""
+    from processing.features import BUFFER_MIN, FeatureState
+    st = FeatureState(buffer_min=BUFFER_MIN)
+    t0 = 1_722_816_000_000  # 2024-08-05
+    for i in range(5):
+        for sym in ("AAAUSDT", "BBBUSDT"):
+            st.add({"symbol": sym, "open_time": t0 + i * 60_000, "open": 1.0, "high": 1.0, "low": 1.0,
+                    "close": 1.0, "volume": 1.0, "n_trades": 1, "taker_buy_base": 0.5}, compute=False)
+    t1 = t0 + 2 * 365 * 24 * 60 * 60_000   # two years later
+    for sym in ("AAAUSDT", "BBBUSDT"):
+        st.add({"symbol": sym, "open_time": t1, "open": 1.0, "high": 1.0, "low": 1.0,
+                "close": 1.0, "volume": 1.0, "n_trades": 1, "taker_buy_base": 0.5}, compute=False)
+    assert all(len(buf) == 1 and buf[0]["open_time"] == t1 for buf in st.rows.values())

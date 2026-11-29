@@ -138,6 +138,11 @@ class FeatureState:
         buf = self.rows.setdefault(sym, [])
         if buf and kline["open_time"] <= buf[-1]["open_time"]:
             return []  # duplicate or late candle
+        if buf and kline["open_time"] - buf[-1]["open_time"] > self.buffer_min * MINUTE_MS:
+            # Gap longer than the buffer (e.g. a 2024 replay followed by live candles): the old
+            # candles can never be used again, and keeping them would make compute_features fill
+            # every minute in between. Start this symbol's buffer afresh.
+            buf.clear()
         buf.append(kline)
         if len(buf) > self.buffer_min:
             del buf[: len(buf) - self.buffer_min]
